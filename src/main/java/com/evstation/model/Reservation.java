@@ -17,12 +17,18 @@ public class Reservation {
     private ReservationStatus status;
 
     public Reservation(Driver driver, Vehicle vehicle, ChargingBay bay, TimeSlot timeSlot) {
-        this.reservationId = "RES-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        this("RES-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(),
+                driver, vehicle, bay, timeSlot, ReservationStatus.CONFIRMED);
+    }
+
+    public Reservation(String reservationId, Driver driver, Vehicle vehicle, ChargingBay bay,
+                       TimeSlot timeSlot, ReservationStatus status) {
+        this.reservationId = reservationId;
         this.driver = driver;
         this.vehicle = vehicle;
         this.bay = bay;
         this.timeSlot = timeSlot;
-        this.status = ReservationStatus.CONFIRMED;
+        this.status = status;
     }
 
     public void cancel() {
