@@ -5,7 +5,6 @@ import com.evstation.enums.BayStatus;
 import com.evstation.model.ChargingBay;
 import com.evstation.model.ChargingSession;
 import com.evstation.model.Vehicle;
-import com.evstation.dao.VehicleDAO;
 import com.evstation.dao.ChargingSessionDAO;
 import com.evstation.dao.TelemetryDAO;
 import com.evstation.dao.ChargingBayDAO;
@@ -23,7 +22,6 @@ public class ChargingSimulationTask implements Runnable {
     private volatile boolean finished;
     private final PowerLoadManager powerManager;
     private final double allocatedPowerKw;
-    private final VehicleDAO vehicleDAO = new VehicleDAO();
     private final ChargingSessionDAO sessionDAO = new ChargingSessionDAO();
     private final TelemetryDAO telemetryDAO = new TelemetryDAO();
     private final ChargingBayDAO bayDAO = new ChargingBayDAO();
@@ -81,10 +79,8 @@ public class ChargingSimulationTask implements Runnable {
                 Thread.sleep(StationConfig.CHARGE_STEP_DELAY_MS);
                 currentSoc = Math.min(targetSoc, currentSoc + 5.0);
                 vehicle.setCurrentSocPercent(currentSoc);
-                if (!vehicleDAO.updateSoc(vehicle.getVin(), currentSoc))
-                    System.err.println("WARNING: Vehicle SoC update was not saved to the database.");
-                if (!telemetryDAO.insert(vehicle.getVin(), bay.getBayId(), currentSoc))
-                    System.err.println("WARNING: Battery telemetry was not saved to the database.");
+                if (!telemetryDAO.recordProgress(vehicle.getVin(), bay.getBayId(), currentSoc))
+                    System.err.println("WARNING: Charging progress was not saved to the database.");
             }
 
             double energyDelivered = ((currentSoc - session.getInitialSoc()) / 100.0) * capacity;

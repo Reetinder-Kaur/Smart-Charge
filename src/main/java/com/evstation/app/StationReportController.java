@@ -65,11 +65,12 @@ public class StationReportController {
         }
 
         System.out.println("------------------------------------------------------------------");
+        double topBillAmount = sorted.get(0).getTotalPayable();
         System.out.printf("Total Sessions: %d | Total Energy: %.2f kWh | Total Revenue: $%.2f\n",
                 sorted.size(), totalKwh, totalRevenue);
         System.out.printf("Highest Energy Session: %.2f kWh | Top Bill Revenue: $%.2f\n",
                 analytics.highestEnergy(sorted),
-                analytics.revenue(analytics.topBills(sorted, 1)));
+                topBillAmount);
         System.out.println("==================================================================");
     }
 
