@@ -19,6 +19,7 @@ public class ChargingSimulationTask implements Runnable {
 
     private final ChargingSession session;
     private final double targetSoc;
+    private volatile boolean started;
     private volatile boolean finished;
     private final PowerLoadManager powerManager;
     private final double allocatedPowerKw;
@@ -35,6 +36,7 @@ public class ChargingSimulationTask implements Runnable {
                                   PowerLoadManager powerManager) {
         this.session = session;
         this.targetSoc = Math.min(100.0, Math.max(session.getInitialSoc(), targetSoc));
+        this.started = false;
         this.finished = false;
         this.powerManager = powerManager;
         this.allocatedPowerKw = Math.min(session.getBay().getChargerUnit().getMaxPowerKw(), 60.0);
@@ -42,6 +44,7 @@ public class ChargingSimulationTask implements Runnable {
 
     @Override
     public void run() {
+        started = true;
         Vehicle vehicle = session.getVehicle();
         ChargingBay bay = session.getBay();
         boolean powerAllocated = false;
@@ -111,6 +114,10 @@ public class ChargingSimulationTask implements Runnable {
 
     public boolean isFinished() {
         return finished;
+    }
+
+    public boolean isStarted() {
+        return started;
     }
 
     public ChargingSession getSession() {

@@ -1,6 +1,7 @@
 package com.evstation.app;
 
 import com.evstation.concurrency.ChargingSimulationTask;
+import com.evstation.concurrency.ChargingTaskExecutor;
 import com.evstation.concurrency.PowerLoadManager;
 import com.evstation.dao.ChargingBayDAO;
 import com.evstation.dao.TransactionDAO;
@@ -22,6 +23,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 
 public class ChargingOperationsController {
     private final Scanner scanner;
@@ -36,7 +40,8 @@ public class ChargingOperationsController {
     private final StationFileWriter fileWriter;
     private final PowerLoadManager powerLoadManager;
     private final Map<String, ChargingSimulationTask> activeTasksByBay;
-    private final Map<String, Thread> activeThreadsByBay;
+    private final Map<String, Future<?>> activeFuturesByBay;
+    private final ChargingTaskExecutor chargingTaskExecutor;
     private final List<Bill> billingLedger;
 
     public ChargingOperationsController(Scanner scanner, StationGridManager gridManager,
@@ -46,7 +51,8 @@ public class ChargingOperationsController {
                                         TransactionDAO transactionDAO, StationFileWriter fileWriter,
                                         PowerLoadManager powerLoadManager,
                                         Map<String, ChargingSimulationTask> activeTasksByBay,
-                                        Map<String, Thread> activeThreadsByBay, List<Bill> billingLedger) {
+                                        Map<String, Future<?>> activeFuturesByBay,
+                                        ChargingTaskExecutor chargingTaskExecutor, List<Bill> billingLedger) {
         this.scanner = scanner;
         this.gridManager = gridManager;
         this.vehicleRegistry = vehicleRegistry;
@@ -59,7 +65,8 @@ public class ChargingOperationsController {
         this.fileWriter = fileWriter;
         this.powerLoadManager = powerLoadManager;
         this.activeTasksByBay = activeTasksByBay;
-        this.activeThreadsByBay = activeThreadsByBay;
+        this.activeFuturesByBay = activeFuturesByBay;
+        this.chargingTaskExecutor = chargingTaskExecutor;
         this.billingLedger = billingLedger;
     }
 
@@ -68,7 +75,8 @@ public class ChargingOperationsController {
         List<ChargingBay> dockedBays = new ArrayList<>();
         for (ChargingBay[] row : gridManager.getBayGrid()) {
             for (ChargingBay bay : row) {
-                if (bay.getDockedVehicle() != null && bay.getStatus() == BayStatus.OCCUPIED) {
+                if (bay.getDockedVehicle() != null && bay.getStatus() == BayStatus.OCCUPIED
+                        && !activeTasksByBay.containsKey(bay.getBayId())) {
                     dockedBays.add(bay);
                 }
             }
@@ -110,22 +118,40 @@ public class ChargingOperationsController {
             System.out.println("Error: Target battery percentage must be a finite value.");
             return;
         }
-        if (!new ChargingSessionDAO().insert(session)) {
+        ChargingSessionDAO sessionDAO = new ChargingSessionDAO();
+        if (!sessionDAO.insert(session)) {
             System.err.println("Charging start rejected: the session could not be saved to the database.");
             return;
         }
-        sessionHistory.recordNewSession(session);
 
         ChargingSimulationTask task = new ChargingSimulationTask(session, target, powerLoadManager);
-        Thread chargeThread = new Thread(task, "ChargeThread-" + targetBay.getBayId());
-        chargeThread.setPriority(vehicle.isEmergency() ? Thread.MAX_PRIORITY : Thread.NORM_PRIORITY);
-        activeTasksByBay.put(targetBay.getBayId(), task);
-        activeThreadsByBay.put(targetBay.getBayId(), chargeThread);
-        chargeThread.start();
+        Future<?> chargeFuture;
+        try {
+            chargeFuture = chargingTaskExecutor.submit(() -> {
+                Thread worker = Thread.currentThread();
+                int originalPriority = worker.getPriority();
+                try {
+                    worker.setPriority(vehicle.isEmergency() ? Thread.MAX_PRIORITY : Thread.NORM_PRIORITY);
+                    task.run();
+                } finally {
+                    worker.setPriority(originalPriority);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            if (!sessionDAO.delete(session.getSessionId())) {
+                System.err.println("WARNING: Rejected charging session could not be removed from the database.");
+            }
+            System.err.println("Charging request rejected: the worker pool and pending queue are full.");
+            return;
+        }
 
-        System.out.printf(">>> [SUCCESS] %s at %s is now charging in the background!\n",
+        sessionHistory.recordNewSession(session);
+        activeTasksByBay.put(targetBay.getBayId(), task);
+        activeFuturesByBay.put(targetBay.getBayId(), chargeFuture);
+
+        System.out.printf(">>> [SUCCESS] %s at %s was submitted to the charging workers.\n",
                 vehicle.getLicensePlate(), targetBay.getBayId());
-        System.out.println("You can immediately dock another car at another bay, start another bay concurrently, or view the grid!");
+        System.out.println("You can continue using the menu while the worker pool processes charging tasks.");
     }
 
     public void settleBillAndReleaseBay() {
@@ -139,7 +165,8 @@ public class ChargingOperationsController {
         for (Map.Entry<String, ChargingSimulationTask> entry : activeTasksByBay.entrySet()) {
             ChargingSimulationTask task = entry.getValue();
             Vehicle vehicle = task.getSession().getVehicle();
-            String status = task.isFinished() ? "FINISHED" : "CHARGING IN PROGRESS";
+            String status = task.isFinished() ? "FINISHED"
+                    : task.isStarted() ? "CHARGING IN PROGRESS" : "QUEUED";
             System.out.printf("  - %s: %s (SoC: %.1f%%) | %s\n", entry.getKey(),
                     vehicle.getLicensePlate(), vehicle.getCurrentSocPercent(), status);
         }
@@ -147,26 +174,37 @@ public class ChargingOperationsController {
         System.out.print("Enter Bay ID to settle and checkout: ");
         String bayId = scanner.nextLine().trim().toUpperCase();
         ChargingSimulationTask task = activeTasksByBay.get(bayId);
-        Thread thread = activeThreadsByBay.get(bayId);
-        if (task == null || thread == null) {
+        Future<?> future = activeFuturesByBay.get(bayId);
+        if (task == null || future == null) {
             System.out.println("No active charging session found on bay: " + bayId);
             return;
         }
 
         if (!task.isFinished()) {
-            System.out.print("This bay is still charging in progress. Wait for it to complete? (y/n): ");
+            String status = task.isStarted() ? "charging" : "queued";
+            System.out.printf("This task is %s. Wait for it to complete? (y/n): ", status);
             String answer = scanner.nextLine().trim().toLowerCase();
             if (answer.startsWith("y")) {
-                try {
-                    System.out.println("Waiting for charging thread to finish...");
-                    thread.join();
-                } catch (InterruptedException e) {
-                    System.err.println("Wait interrupted: " + e.getMessage());
-                }
+                System.out.println("Waiting for charging task to finish...");
             } else {
                 System.out.println("Session remains charging in the background.");
                 return;
             }
+        }
+
+        try {
+            future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            System.err.println("Wait interrupted; checkout was cancelled.");
+            return;
+        } catch (ExecutionException e) {
+            System.err.println("Charging task failed: " + e.getCause());
+            return;
+        }
+        if (!task.isFinished()) {
+            System.err.println("Checkout stopped: charging did not complete successfully.");
+            return;
         }
 
         ChargingSession session = task.getSession();
@@ -194,7 +232,7 @@ public class ChargingOperationsController {
                 session.getBay().getChargerUnit().getMaxPowerKw(),
                 session.getBay().getStatus().name());
         activeTasksByBay.remove(bayId);
-        activeThreadsByBay.remove(bayId);
+        activeFuturesByBay.remove(bayId);
         System.out.printf("Bay %s has been settled and is now set back to AVAILABLE!\n", bayId);
     }
 }

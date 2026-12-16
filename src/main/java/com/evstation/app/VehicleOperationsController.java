@@ -59,7 +59,8 @@ public class VehicleOperationsController {
             for (Map.Entry<String, ChargingSimulationTask> entry : activeTasksByBay.entrySet()) {
                 ChargingSimulationTask task = entry.getValue();
                 Vehicle vehicle = task.getSession().getVehicle();
-                String status = task.isFinished() ? "FINISHED (Ready for Checkout)" : "CHARGING IN PROGRESS";
+                String status = task.isFinished() ? "FINISHED (Ready for Checkout)"
+                        : task.isStarted() ? "CHARGING IN PROGRESS" : "QUEUED";
                 System.out.printf("  %s: %s | Battery: %.1f%% / %.1f%% | %s\n",
                         entry.getKey(), vehicle.getLicensePlate(), vehicle.getCurrentSocPercent(),
                         task.getTargetSoc(), status);

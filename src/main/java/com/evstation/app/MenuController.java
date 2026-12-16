@@ -2,6 +2,7 @@ package com.evstation.app;
 
 import com.evstation.analytics.StationAnalytics;
 import com.evstation.concurrency.ChargingSimulationTask;
+import com.evstation.concurrency.ChargingTaskExecutor;
 import com.evstation.concurrency.PowerLoadManager;
 import com.evstation.concurrency.VehicleArrivalQueue;
 import com.evstation.dao.ChargingBayDAO;
@@ -29,6 +30,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
+import java.util.concurrent.Future;
 
 public class MenuController {
     private final Scanner scanner;
@@ -37,6 +39,7 @@ public class MenuController {
     private final ReservationOperationsController reservationOperations;
     private final StationReportController reportController;
     private final VehicleArrivalDemo arrivalDemo;
+    private final ChargingTaskExecutor chargingTaskExecutor;
 
     public MenuController() {
         scanner = new Scanner(System.in);
@@ -55,7 +58,8 @@ public class MenuController {
         ReceiptFormatter receiptFormatter = new ReceiptFormatter();
 
         Map<String, ChargingSimulationTask> activeTasksByBay = new HashMap<>();
-        Map<String, Thread> activeThreadsByBay = new HashMap<>();
+        Map<String, Future<?>> activeFuturesByBay = new HashMap<>();
+        chargingTaskExecutor = ChargingTaskExecutor.fromEnvironment();
         List<Bill> billingLedger = new ArrayList<>();
         VehicleDAO vehicleDAO = new VehicleDAO();
         ChargingBayDAO bayDAO = new ChargingBayDAO();
@@ -71,7 +75,7 @@ public class MenuController {
         chargingOperations = new ChargingOperationsController(scanner, gridManager, vehicleRegistry,
                 sessionHistory, allocationService, billingService, receiptFormatter, bayDAO,
                 transactionDAO, fileWriter, powerLoadManager, activeTasksByBay,
-                activeThreadsByBay, billingLedger);
+                activeFuturesByBay, chargingTaskExecutor, billingLedger);
         reservationOperations = new ReservationOperationsController(scanner, vehicleRegistry,
                 reservationRepository, reservationService, reservationDAO, bayDAO, fileWriter);
         reportController = new StationReportController(
@@ -82,30 +86,34 @@ public class MenuController {
 
     public void run() {
         boolean running = true;
-        while (running) {
-            printMenu();
-            System.out.print("Select an option [0-13]: ");
-            int choice = InputValidator.parseIntSafe(scanner.nextLine(), -1);
-            switch (choice) {
-                case 1 -> vehicleOperations.viewGridMap();
-                case 2 -> vehicleOperations.registerVehicleAndDriver();
-                case 3 -> vehicleOperations.viewWaitingQueue();
-                case 4 -> vehicleOperations.enqueueVehicle();
-                case 5 -> vehicleOperations.allocateBayAndDock();
-                case 6 -> chargingOperations.startChargingAtDockedBay();
-                case 7 -> chargingOperations.settleBillAndReleaseBay();
-                case 8 -> reservationOperations.bookTimeSlotReservation();
-                case 9 -> reservationOperations.viewAndCancelReservations();
-                case 10 -> reservationOperations.checkInReservation();
-                case 11 -> reportController.viewLedgerAndAnalytics();
-                case 12 -> reportController.exportReports();
-                case 13 -> arrivalDemo.run();
-                case 0 -> {
-                    System.out.println("Shutting down VoltGrid Hub. Drive safe!");
-                    running = false;
+        try {
+            while (running) {
+                printMenu();
+                System.out.print("Select an option [0-13]: ");
+                int choice = InputValidator.parseIntSafe(scanner.nextLine(), -1);
+                switch (choice) {
+                    case 1 -> vehicleOperations.viewGridMap();
+                    case 2 -> vehicleOperations.registerVehicleAndDriver();
+                    case 3 -> vehicleOperations.viewWaitingQueue();
+                    case 4 -> vehicleOperations.enqueueVehicle();
+                    case 5 -> vehicleOperations.allocateBayAndDock();
+                    case 6 -> chargingOperations.startChargingAtDockedBay();
+                    case 7 -> chargingOperations.settleBillAndReleaseBay();
+                    case 8 -> reservationOperations.bookTimeSlotReservation();
+                    case 9 -> reservationOperations.viewAndCancelReservations();
+                    case 10 -> reservationOperations.checkInReservation();
+                    case 11 -> reportController.viewLedgerAndAnalytics();
+                    case 12 -> reportController.exportReports();
+                    case 13 -> arrivalDemo.run();
+                    case 0 -> {
+                        System.out.println("Shutting down VoltGrid Hub. Drive safe!");
+                        running = false;
+                    }
+                    default -> System.out.println("Invalid selection. Enter a number 0 to 13.");
                 }
-                default -> System.out.println("Invalid selection. Enter a number 0 to 13.");
             }
+        } finally {
+            chargingTaskExecutor.shutdown();
         }
     }
 

@@ -45,6 +45,13 @@ checks bay-grid setup, reservation time slots, and vehicle behavior.
    - `VOLTGRID_DB_PASSWORD=your_password`
 4. Run the Java main file from VS Code. The launch configuration builds the Maven project and uses its dependencies, including MySQL Connector/J from `pom.xml`.
 
+Charging runs on a bounded worker pool. By default, the app uses up to 8 workers
+and queues up to 32 additional charging tasks. Configure larger deployments
+with positive integer environment variables `VOLTGRID_CHARGING_THREADS` and
+`VOLTGRID_CHARGING_QUEUE_CAPACITY`. When both workers and the queue are full,
+new charging requests are rejected rather than creating unlimited threads or
+consuming unlimited memory.
+
 If MySQL is unavailable, the menu continues in memory mode. JDBC persistence
 requires the MySQL service, imported schema, and configured credentials.
 On startup, the app adds the driver, bay occupancy, bill-detail, queue, and activity
