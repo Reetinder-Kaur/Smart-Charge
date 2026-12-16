@@ -388,10 +388,11 @@ No.	Class name	Purpose
 2	PaymentMode.java	Payment modes enum
 3	ChargingSession.java	Represents an active charging session
 4	Bill.java	Stores billing information
-5	InputValidator.java	Validates user input
+ 5	InputValidator.java	Validates user input
 6	ReceiptFormatter.java	Formats payment receipts
 7	IBillingStrategy.java	Billing strategy interface
-8	DynamicTariffStrategy.java	Implements dynamic pricing
+8	DynamicTariffStrategy.java	Implements dynamic pricing 
+
 9	BillAmountComparator.java	Compares bills by amount
 10	EVStationException.java	Base custom exception
 11	SessionHistory.java	Maintains charging-session history
