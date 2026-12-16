@@ -1,13 +1,14 @@
-package com.evstation.concurrency;
+package com.evstation.app;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-public class ChargingTaskExecutorTest {
+public class MenuControllerConcurrencyTest {
     public static int run() {
-        ChargingTaskExecutor executor = new ChargingTaskExecutor(1, 1);
+        ThreadPoolExecutor executor = MenuController.createChargingExecutor(1, 1);
         CountDownLatch firstTaskStarted = new CountDownLatch(1);
         CountDownLatch releaseFirstTask = new CountDownLatch(1);
         Future<?> firstTask = null;

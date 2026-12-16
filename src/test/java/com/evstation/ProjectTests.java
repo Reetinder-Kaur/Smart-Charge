@@ -1,7 +1,7 @@
 package com.evstation;
 
 import com.evstation.analytics.StationAnalyticsTest;
-import com.evstation.concurrency.ChargingTaskExecutorTest;
+import com.evstation.app.MenuControllerConcurrencyTest;
 import com.evstation.filehandling.StationFileWriterTest;
 import com.evstation.layout.StationGridManagerTest;
 import com.evstation.model.TimeSlotTest;
@@ -16,7 +16,7 @@ public class ProjectTests {
                 + VehicleTest.run()
                 + InputValidatorTest.run()
                 + StationAnalyticsTest.run()
-                + ChargingTaskExecutorTest.run()
+                + MenuControllerConcurrencyTest.run()
                 + StationFileWriterTest.run()
                 + SessionHistoryTest.run();
         System.out.println("Tests passed: " + passed + " | Failed: 0");

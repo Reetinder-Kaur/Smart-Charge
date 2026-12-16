@@ -2,7 +2,6 @@ package com.evstation.app;
 
 import com.evstation.analytics.StationAnalytics;
 import com.evstation.concurrency.ChargingSimulationTask;
-import com.evstation.concurrency.ChargingTaskExecutor;
 import com.evstation.concurrency.PowerLoadManager;
 import com.evstation.concurrency.VehicleArrivalQueue;
 import com.evstation.dao.ChargingBayDAO;
@@ -30,7 +29,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 public class MenuController {
     private final Scanner scanner;
@@ -39,7 +45,7 @@ public class MenuController {
     private final ReservationOperationsController reservationOperations;
     private final StationReportController reportController;
     private final VehicleArrivalDemo arrivalDemo;
-    private final ChargingTaskExecutor chargingTaskExecutor;
+    private final ExecutorService chargingExecutor;
 
     public MenuController() {
         scanner = new Scanner(System.in);
@@ -59,7 +65,7 @@ public class MenuController {
 
         Map<String, ChargingSimulationTask> activeTasksByBay = new HashMap<>();
         Map<String, Future<?>> activeFuturesByBay = new HashMap<>();
-        chargingTaskExecutor = ChargingTaskExecutor.fromEnvironment();
+        chargingExecutor = createChargingExecutorFromEnvironment();
         List<Bill> billingLedger = new ArrayList<>();
         VehicleDAO vehicleDAO = new VehicleDAO();
         ChargingBayDAO bayDAO = new ChargingBayDAO();
@@ -75,7 +81,7 @@ public class MenuController {
         chargingOperations = new ChargingOperationsController(scanner, gridManager, vehicleRegistry,
                 sessionHistory, allocationService, billingService, receiptFormatter, bayDAO,
                 transactionDAO, fileWriter, powerLoadManager, activeTasksByBay,
-                activeFuturesByBay, chargingTaskExecutor, billingLedger);
+                activeFuturesByBay, this::submitChargingTask, billingLedger);
         reservationOperations = new ReservationOperationsController(scanner, vehicleRegistry,
                 reservationRepository, reservationService, reservationDAO, bayDAO, fileWriter);
         reportController = new StationReportController(
@@ -113,8 +119,63 @@ public class MenuController {
                 }
             }
         } finally {
-            chargingTaskExecutor.shutdown();
+            shutdownChargingExecutor();
         }
+    }
+
+    static ThreadPoolExecutor createChargingExecutor(int workerCount, int queueCapacity) {
+        if (workerCount <= 0) {
+            throw new IllegalArgumentException("Charging worker count must be greater than zero.");
+        }
+        if (queueCapacity <= 0) {
+            throw new IllegalArgumentException("Charging queue capacity must be greater than zero.");
+        }
+
+        AtomicInteger workerNumber = new AtomicInteger();
+        ThreadFactory threadFactory = task ->
+                new Thread(task, "ChargeWorker-" + workerNumber.incrementAndGet());
+        return new ThreadPoolExecutor(workerCount, workerCount, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(queueCapacity), threadFactory,
+                new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    private static ThreadPoolExecutor createChargingExecutorFromEnvironment() {
+        int availableProcessors = Runtime.getRuntime().availableProcessors();
+        int defaultWorkers = Math.min(8, Math.max(2, availableProcessors));
+        int workerCount = readPositiveInteger("VOLTGRID_CHARGING_THREADS", defaultWorkers);
+        int queueCapacity = readPositiveInteger("VOLTGRID_CHARGING_QUEUE_CAPACITY", 32);
+        return createChargingExecutor(workerCount, queueCapacity);
+    }
+
+    private static int readPositiveInteger(String name, int defaultValue) {
+        String configuredValue = System.getenv(name);
+        if (configuredValue == null || configuredValue.isBlank()) return defaultValue;
+
+        try {
+            int value = Integer.parseInt(configuredValue.trim());
+            if (value > 0) return value;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(name + " must be a positive integer.", e);
+        }
+        throw new IllegalArgumentException(name + " must be a positive integer.");
+    }
+
+    private Future<?> submitChargingTask(ChargingSimulationTask task) {
+        return chargingExecutor.submit(() -> {
+            Thread worker = Thread.currentThread();
+            int originalPriority = worker.getPriority();
+            try {
+                boolean emergency = task.getSession().getVehicle().isEmergency();
+                worker.setPriority(emergency ? Thread.MAX_PRIORITY : Thread.NORM_PRIORITY);
+                task.run();
+            } finally {
+                worker.setPriority(originalPriority);
+            }
+        });
+    }
+
+    private void shutdownChargingExecutor() {
+        chargingExecutor.shutdown();
     }
 
     private void printMenu() {

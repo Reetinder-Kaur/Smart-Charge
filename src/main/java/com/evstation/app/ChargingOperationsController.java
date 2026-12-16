@@ -1,7 +1,6 @@
 package com.evstation.app;
 
 import com.evstation.concurrency.ChargingSimulationTask;
-import com.evstation.concurrency.ChargingTaskExecutor;
 import com.evstation.concurrency.PowerLoadManager;
 import com.evstation.dao.ChargingBayDAO;
 import com.evstation.dao.TransactionDAO;
@@ -26,6 +25,7 @@ import java.util.Scanner;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Function;
 
 public class ChargingOperationsController {
     private final Scanner scanner;
@@ -41,7 +41,7 @@ public class ChargingOperationsController {
     private final PowerLoadManager powerLoadManager;
     private final Map<String, ChargingSimulationTask> activeTasksByBay;
     private final Map<String, Future<?>> activeFuturesByBay;
-    private final ChargingTaskExecutor chargingTaskExecutor;
+    private final Function<ChargingSimulationTask, Future<?>> chargingTaskSubmitter;
     private final List<Bill> billingLedger;
 
     public ChargingOperationsController(Scanner scanner, StationGridManager gridManager,
@@ -52,7 +52,8 @@ public class ChargingOperationsController {
                                         PowerLoadManager powerLoadManager,
                                         Map<String, ChargingSimulationTask> activeTasksByBay,
                                         Map<String, Future<?>> activeFuturesByBay,
-                                        ChargingTaskExecutor chargingTaskExecutor, List<Bill> billingLedger) {
+                                        Function<ChargingSimulationTask, Future<?>> chargingTaskSubmitter,
+                                        List<Bill> billingLedger) {
         this.scanner = scanner;
         this.gridManager = gridManager;
         this.vehicleRegistry = vehicleRegistry;
@@ -66,7 +67,7 @@ public class ChargingOperationsController {
         this.powerLoadManager = powerLoadManager;
         this.activeTasksByBay = activeTasksByBay;
         this.activeFuturesByBay = activeFuturesByBay;
-        this.chargingTaskExecutor = chargingTaskExecutor;
+        this.chargingTaskSubmitter = chargingTaskSubmitter;
         this.billingLedger = billingLedger;
     }
 
@@ -127,16 +128,7 @@ public class ChargingOperationsController {
         ChargingSimulationTask task = new ChargingSimulationTask(session, target, powerLoadManager);
         Future<?> chargeFuture;
         try {
-            chargeFuture = chargingTaskExecutor.submit(() -> {
-                Thread worker = Thread.currentThread();
-                int originalPriority = worker.getPriority();
-                try {
-                    worker.setPriority(vehicle.isEmergency() ? Thread.MAX_PRIORITY : Thread.NORM_PRIORITY);
-                    task.run();
-                } finally {
-                    worker.setPriority(originalPriority);
-                }
-            });
+            chargeFuture = chargingTaskSubmitter.apply(task);
         } catch (RejectedExecutionException e) {
             if (!sessionDAO.delete(session.getSessionId())) {
                 System.err.println("WARNING: Rejected charging session could not be removed from the database.");
