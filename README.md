@@ -39,12 +39,11 @@ checks bay-grid setup, reservation time slots, and vehicle behavior.
 
 1. Start MySQL.
 2. In MySQL Workbench or MySQL shell, run `database/voltgrid.sql`.
-3. Download MySQL Connector/J and place its JAR in `lib/`.
-4. The app defaults to user `root` and password `dbms`. If your MySQL credentials differ, set:
+3. The app defaults to user `root` and password `dbms`. If your MySQL credentials differ, set:
    - `VOLTGRID_DB_URL=jdbc:mysql://localhost:3306/voltgrid`
    - `VOLTGRID_DB_USER=root`
    - `VOLTGRID_DB_PASSWORD=your_password`
-5. Run the Java main file again from VS Code.
+4. Run the Java main file from VS Code. The launch configuration builds the Maven project and uses its dependencies, including MySQL Connector/J from `pom.xml`.
 
 If MySQL is unavailable, the menu continues in memory mode. JDBC persistence
 requires the MySQL service, imported schema, and configured credentials.

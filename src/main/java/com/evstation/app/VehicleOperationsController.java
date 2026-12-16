@@ -89,6 +89,13 @@ public class VehicleOperationsController {
             return;
         }
 
+        System.out.print("Enter Driver Name: ");
+        String driverName = scanner.nextLine().trim();
+        if (driverName.isEmpty() || driverName.length() > 100) {
+            System.out.println("Error: Driver name must be between 1 and 100 characters.");
+            return;
+        }
+
         System.out.print("Enter Model Name: ");
         String model = scanner.nextLine().trim();
         System.out.print("Select Plug [1. CCS2, 2. TYPE_2, 3. CHADEMO, 4. GB_T]: ");
@@ -119,7 +126,7 @@ public class VehicleOperationsController {
                 default -> new PersonalEV(vin, plate, model, connector, capacity, soc);
             };
 
-            Driver driver = new Driver("DRV-" + plate, "Driver of " + plate, "555-0199",
+            Driver driver = new Driver("DRV-" + plate, driverName, "555-0199",
                     MembershipTier.STANDARD, 50.0);
             if (!vehicleDAO.register(vehicle, driver)) {
                 System.err.println("Registration rejected: vehicle and driver could not be saved to the database.");

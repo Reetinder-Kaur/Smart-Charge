@@ -8,8 +8,7 @@
             "mainClass": "com.evstation.app.EVStationApp",
             "preLaunchTask": "VoltGrid: compile quietly",
             "classPaths": [
-                "${env:TEMP}",
-                "${workspaceFolder}/lib/**/*.jar"
+                "$Auto"
             ]
         },
         {
@@ -19,8 +18,7 @@
             "mainClass": "com.evstation.ProjectTests",
             "preLaunchTask": "VoltGrid: compile quietly",
             "classPaths": [
-                "${env:TEMP}",
-                "${workspaceFolder}/lib/**/*.jar"
+                "$Auto"
             ]
         }
     ]
