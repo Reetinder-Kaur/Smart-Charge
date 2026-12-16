@@ -3,6 +3,7 @@ package com.evstation.service;
 import com.evstation.comparator.VehiclePriorityComparator;
 import com.evstation.model.Driver;
 import com.evstation.model.Vehicle;
+import com.evstation.dao.WaitingQueueDAO;
 import com.evstation.strategy.priority.IPriorityStrategy;
 import java.util.*;
 
@@ -13,19 +14,31 @@ import java.util.*;
 public class QueueManagerService {
 
     private final PriorityQueue<Vehicle> priorityQueue;
+    private final WaitingQueueDAO queueDAO;
 
     public QueueManagerService(IPriorityStrategy strategy, Map<String, Driver> driverMap) {
-        this.priorityQueue = new PriorityQueue<>(new VehiclePriorityComparator(strategy, driverMap));
+        this(strategy, driverMap, null);
     }
 
-    public synchronized void enqueue(Vehicle vehicle) {
-        if (vehicle != null) {
-            priorityQueue.offer(vehicle);
-        }
+    public QueueManagerService(IPriorityStrategy strategy, Map<String, Driver> driverMap,
+                               WaitingQueueDAO queueDAO) {
+        this.priorityQueue = new PriorityQueue<>(new VehiclePriorityComparator(strategy, driverMap));
+        this.queueDAO = queueDAO;
+    }
+
+    public synchronized boolean enqueue(Vehicle vehicle) {
+        if (vehicle == null) return false;
+        if (priorityQueue.contains(vehicle)) return true;
+        boolean persisted = queueDAO == null || queueDAO.enqueue(vehicle.getVin());
+        priorityQueue.offer(vehicle);
+        return persisted;
     }
 
     public synchronized Vehicle dequeue() {
-        return priorityQueue.poll();
+        Vehicle vehicle = priorityQueue.poll();
+        if (vehicle != null && queueDAO != null && !queueDAO.remove(vehicle.getVin()))
+            System.err.println("WARNING: Queue removal is only reflected in memory.");
+        return vehicle;
     }
 
     public synchronized Vehicle peek() {
@@ -39,6 +52,8 @@ public class QueueManagerService {
             Vehicle v = it.next();
             if (v.getLicensePlate().equalsIgnoreCase(licensePlate.trim())) {
                 it.remove();
+                if (queueDAO != null && !queueDAO.remove(v.getVin()))
+                    System.err.println("WARNING: Queue cancellation is only reflected in memory.");
                 return true;
             }
         }

@@ -37,6 +37,17 @@ public class VehicleRegistry {
         }
     }
 
+    public synchronized void restoreVehicle(Vehicle vehicle, Driver driver) {
+        if (vehicle == null) return;
+        vehicleMap.put(vehicle.getVin(), vehicle);
+        registeredVins.add(vehicle.getVin());
+        if (driver != null) driverMap.put(vehicle.getVin(), driver);
+    }
+
+    public synchronized void attachDriver(String vin, Driver driver) {
+        if (driver != null && vehicleMap.containsKey(vin)) driverMap.put(vin, driver);
+    }
+
     public Vehicle findByVin(String vin) {
         if (vin == null) return null;
         return vehicleMap.get(vin.trim().toUpperCase());

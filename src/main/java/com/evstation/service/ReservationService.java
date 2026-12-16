@@ -61,6 +61,10 @@ public class ReservationService {
         return newReservation;
     }
 
+    public void restoreReservation(Reservation reservation) {
+        reservationRepository.addReservation(reservation);
+    }
+
     /**
      * Cancels an existing reservation, freeing up the time slot.
      */

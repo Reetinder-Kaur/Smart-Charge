@@ -1,0 +1,6 @@
+target/
+bin/
+.idea/
+.vscode/
+*.class
+lib/*.jar

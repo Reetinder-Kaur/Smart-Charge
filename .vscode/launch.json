@@ -6,7 +6,22 @@
             "name": "VoltGrid V2 App",
             "request": "launch",
             "mainClass": "com.evstation.app.EVStationApp",
-            "projectName": "ev-charging-system-v2"
+            "preLaunchTask": "VoltGrid: compile quietly",
+            "classPaths": [
+                "${env:TEMP}",
+                "${workspaceFolder}/lib/**/*.jar"
+            ]
+        },
+        {
+            "type": "java",
+            "name": "VoltGrid Basic Tests",
+            "request": "launch",
+            "mainClass": "com.evstation.ProjectTests",
+            "preLaunchTask": "VoltGrid: compile quietly",
+            "classPaths": [
+                "${env:TEMP}",
+                "${workspaceFolder}/lib/**/*.jar"
+            ]
         }
     ]
 }

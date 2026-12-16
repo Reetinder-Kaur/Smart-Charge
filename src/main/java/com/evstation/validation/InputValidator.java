@@ -8,7 +8,6 @@ import com.evstation.exception.InvalidBatteryLevelException;
 public final class InputValidator {
 
     private InputValidator() {
-        // Prevent instantiation
     }
 
     private static final String VIN_REGEX = "^[A-HJ-NPR-Z0-9]{17}$";
@@ -22,6 +21,10 @@ public final class InputValidator {
     public static boolean isValidPlate(String plate) {
         if (plate == null) return false;
         return plate.trim().toUpperCase().matches(PLATE_REGEX);
+    }
+
+    public static boolean isValidBatteryCapacity(double capacityKwh) {
+        return Double.isFinite(capacityKwh) && capacityKwh > 0.0;
     }
 
     public static double parseDoubleSafe(String input, double fallback) {
@@ -43,7 +46,7 @@ public final class InputValidator {
     }
 
     public static void validateBatterySoc(double soc) {
-        if (soc < 0.0 || soc > 100.0) {
+        if (!Double.isFinite(soc) || soc < 0.0 || soc > 100.0) {
             throw new InvalidBatteryLevelException("Battery State of Charge must be 0-100%. Provided: " + soc);
         }
     }

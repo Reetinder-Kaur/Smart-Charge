@@ -7,6 +7,7 @@ import java.util.*;
  * Manages active and completed charging sessions.
  * Uses ArrayList for indexed history and LinkedHashMap for active sessions.
  */
+
 public class SessionHistory {
 
     private final List<ChargingSession> completedSessions;
@@ -30,7 +31,7 @@ public class SessionHistory {
         }
     }
 
-    public ChargingSession findActiveSessionByBayId(String bayId) {
+    public synchronized ChargingSession findActiveSessionByBayId(String bayId) {
         if (bayId == null) return null;
         for (ChargingSession s : activeSessions.values()) {
             if (s.getBay().getBayId().equalsIgnoreCase(bayId.trim())) {
@@ -40,11 +41,11 @@ public class SessionHistory {
         return null;
     }
 
-    public List<ChargingSession> getCompletedSessions() {
-        return Collections.unmodifiableList(completedSessions);
+    public synchronized List<ChargingSession> getCompletedSessions() {
+        return Collections.unmodifiableList(new ArrayList<>(completedSessions));
     }
 
-    public Map<String, ChargingSession> getActiveSessions() {
-        return Collections.unmodifiableMap(activeSessions);
+    public synchronized Map<String, ChargingSession> getActiveSessions() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(activeSessions));
     }
 }

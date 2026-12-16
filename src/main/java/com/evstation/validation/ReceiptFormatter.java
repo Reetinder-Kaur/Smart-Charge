@@ -15,6 +15,7 @@ public class ReceiptFormatter {
         if (bill == null) return "No bill record.";
 
         ChargingSession s = bill.getSession();
+        
         StringBuilder sb = new StringBuilder(512);
 
         sb.append("=====================================================\n");
