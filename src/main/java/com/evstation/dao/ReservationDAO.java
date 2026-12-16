@@ -1,18 +1,22 @@
 package com.evstation.dao;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
 import com.evstation.database.DatabaseManager;
+import com.evstation.enums.MembershipTier;
+import com.evstation.enums.ReservationStatus;
+import com.evstation.layout.StationGridManager;
 import com.evstation.model.Driver;
 import com.evstation.model.Reservation;
 import com.evstation.model.TimeSlot;
 import com.evstation.model.Vehicle;
-import com.evstation.layout.StationGridManager;
-import com.evstation.enums.MembershipTier;
-import com.evstation.enums.ReservationStatus;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.sql.ResultSet;
-import java.sql.*;
 
 public class ReservationDAO {
     public List<Reservation> findAll(Map<String, Vehicle> vehicles, StationGridManager grid) {
@@ -21,12 +25,13 @@ public class ReservationDAO {
                 "d.driver_id,d.name,d.phone,d.membership_tier,d.wallet_balance " +
                 "FROM reservations r LEFT JOIN drivers d ON r.driver_id=d.driver_id ORDER BY r.start_time";
         try (Connection c = DatabaseManager.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql);
-             ResultSet rows = ps.executeQuery()) {
+                PreparedStatement ps = c.prepareStatement(sql);
+                ResultSet rows = ps.executeQuery()) {
             while (rows.next()) {
                 Vehicle vehicle = vehicles.get(rows.getString("vin"));
                 var bay = grid.getBayById(rows.getString("bay_id"));
-                if (vehicle == null || bay == null) continue;
+                if (vehicle == null || bay == null)
+                    continue;
                 String driverId = rows.getString("driver_id");
                 Driver driver = driverId == null
                         ? new Driver("DRV-" + vehicle.getLicensePlate(), "Driver", "555-0000",
@@ -46,11 +51,11 @@ public class ReservationDAO {
     }
 
     public boolean insert(String reservationId, Driver driver, String vin, String bayId,
-                          Timestamp start, Timestamp end, String status) {
+            Timestamp start, Timestamp end, String status) {
         String sql = "INSERT INTO reservations " +
                 "(reservation_id,driver_id,vin,bay_id,start_time,end_time,status) VALUES (?, ?, ?, ?, ?, ?, ?)";
         try (Connection c = DatabaseManager.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
+                PreparedStatement ps = c.prepareStatement(sql)) {
             new DriverDAO().upsert(c, driver);
             ps.setString(1, reservationId);
             ps.setString(2, driver.getDriverId());
@@ -70,8 +75,8 @@ public class ReservationDAO {
 
     public boolean updateStatus(String reservationId, String status) {
         try (Connection c = DatabaseManager.getConnection();
-             PreparedStatement ps = c.prepareStatement(
-                     "UPDATE reservations SET status=? WHERE reservation_id=?")) {
+                PreparedStatement ps = c.prepareStatement(
+                        "UPDATE reservations SET status=? WHERE reservation_id=?")) {
             ps.setString(1, status);
             ps.setString(2, reservationId);
             return ps.executeUpdate() > 0;
@@ -82,8 +87,8 @@ public class ReservationDAO {
 
     public boolean delete(String reservationId) {
         try (Connection c = DatabaseManager.getConnection();
-             PreparedStatement ps = c.prepareStatement(
-                     "DELETE FROM reservations WHERE reservation_id=?")) {
+                PreparedStatement ps = c.prepareStatement(
+                        "DELETE FROM reservations WHERE reservation_id=?")) {
             ps.setString(1, reservationId);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {

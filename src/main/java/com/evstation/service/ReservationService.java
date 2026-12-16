@@ -1,12 +1,14 @@
 package com.evstation.service;
 
-import com.evstation.enums.BayStatus;
 import com.evstation.exception.BayUnavailableException;
 import com.evstation.exception.ReservationConflictException;
 import com.evstation.layout.StationGridManager;
-import com.evstation.model.*;
+import com.evstation.model.ChargingBay;
+import com.evstation.model.Driver;
+import com.evstation.model.Reservation;
+import com.evstation.model.TimeSlot;
+import com.evstation.model.Vehicle;
 import com.evstation.repository.ReservationRepository;
-import java.time.LocalDateTime;
 
 /**
  * Service managing advance time-slot reservations, collision detection, and check-ins.
