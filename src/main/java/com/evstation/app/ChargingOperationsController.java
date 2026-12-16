@@ -133,7 +133,7 @@ public class ChargingOperationsController {
             if (!sessionDAO.delete(session.getSessionId())) {
                 System.err.println("WARNING: Rejected charging session could not be removed from the database.");
             }
-            System.err.println("Charging request rejected: the worker pool and pending queue are full.");
+            System.err.println("Charging request rejected: active and pending task capacity are full.");
             return;
         }
 
@@ -141,9 +141,9 @@ public class ChargingOperationsController {
         activeTasksByBay.put(targetBay.getBayId(), task);
         activeFuturesByBay.put(targetBay.getBayId(), chargeFuture);
 
-        System.out.printf(">>> [SUCCESS] %s at %s was submitted to the charging workers.\n",
+        System.out.printf(">>> [SUCCESS] %s at %s was submitted for background charging.\n",
                 vehicle.getLicensePlate(), targetBay.getBayId());
-        System.out.println("You can continue using the menu while the worker pool processes charging tasks.");
+        System.out.println("You can continue using the menu while the charging task runs.");
     }
 
     public void settleBillAndReleaseBay() {

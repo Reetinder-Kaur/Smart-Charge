@@ -29,13 +29,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 public class MenuController {
@@ -46,6 +45,8 @@ public class MenuController {
     private final StationReportController reportController;
     private final VehicleArrivalDemo arrivalDemo;
     private final ExecutorService chargingExecutor;
+    private final Semaphore activeChargingSlots;
+    private final Semaphore queuedChargingSlots;
 
     public MenuController() {
         scanner = new Scanner(System.in);
@@ -65,7 +66,13 @@ public class MenuController {
 
         Map<String, ChargingSimulationTask> activeTasksByBay = new HashMap<>();
         Map<String, Future<?>> activeFuturesByBay = new HashMap<>();
-        chargingExecutor = createChargingExecutorFromEnvironment();
+        int availableProcessors = Runtime.getRuntime().availableProcessors();
+        int defaultActiveTasks = Math.min(8, Math.max(2, availableProcessors));
+        int activeTaskLimit = readPositiveInteger("VOLTGRID_CHARGING_THREADS", defaultActiveTasks);
+        int queueCapacity = readPositiveInteger("VOLTGRID_CHARGING_QUEUE_CAPACITY", 32);
+        chargingExecutor = createChargingExecutor();
+        activeChargingSlots = new Semaphore(activeTaskLimit, true);
+        queuedChargingSlots = new Semaphore(queueCapacity, true);
         List<Bill> billingLedger = new ArrayList<>();
         VehicleDAO vehicleDAO = new VehicleDAO();
         ChargingBayDAO bayDAO = new ChargingBayDAO();
@@ -123,28 +130,19 @@ public class MenuController {
         }
     }
 
-    static ThreadPoolExecutor createChargingExecutor(int workerCount, int queueCapacity) {
-        if (workerCount <= 0) {
-            throw new IllegalArgumentException("Charging worker count must be greater than zero.");
-        }
-        if (queueCapacity <= 0) {
-            throw new IllegalArgumentException("Charging queue capacity must be greater than zero.");
-        }
-
-        AtomicInteger workerNumber = new AtomicInteger();
-        ThreadFactory threadFactory = task ->
-                new Thread(task, "ChargeWorker-" + workerNumber.incrementAndGet());
-        return new ThreadPoolExecutor(workerCount, workerCount, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(queueCapacity), threadFactory,
-                new ThreadPoolExecutor.AbortPolicy());
+    static ExecutorService createChargingExecutor() {
+        return Executors.newVirtualThreadPerTaskExecutor();
     }
 
-    private static ThreadPoolExecutor createChargingExecutorFromEnvironment() {
-        int availableProcessors = Runtime.getRuntime().availableProcessors();
-        int defaultWorkers = Math.min(8, Math.max(2, availableProcessors));
-        int workerCount = readPositiveInteger("VOLTGRID_CHARGING_THREADS", defaultWorkers);
-        int queueCapacity = readPositiveInteger("VOLTGRID_CHARGING_QUEUE_CAPACITY", 32);
-        return createChargingExecutor(workerCount, queueCapacity);
+    static boolean reserveChargingSlot(Semaphore activeSlots, Semaphore queuedSlots) {
+        try {
+            if (activeSlots.tryAcquire(0, TimeUnit.NANOSECONDS)) return true;
+            if (queuedSlots.tryAcquire(0, TimeUnit.NANOSECONDS)) return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RejectedExecutionException("Interrupted while checking charging capacity.", e);
+        }
+        throw new RejectedExecutionException("Charging capacity and pending queue are full.");
     }
 
     private static int readPositiveInteger(String name, int defaultValue) {
@@ -161,21 +159,41 @@ public class MenuController {
     }
 
     private Future<?> submitChargingTask(ChargingSimulationTask task) {
-        return chargingExecutor.submit(() -> {
-            Thread worker = Thread.currentThread();
-            int originalPriority = worker.getPriority();
-            try {
-                boolean emergency = task.getSession().getVehicle().isEmergency();
-                worker.setPriority(emergency ? Thread.MAX_PRIORITY : Thread.NORM_PRIORITY);
-                task.run();
-            } finally {
-                worker.setPriority(originalPriority);
+        boolean activeSlotReserved = reserveChargingSlot(activeChargingSlots, queuedChargingSlots);
+        boolean queuedSlotReserved = !activeSlotReserved;
+        try {
+            return chargingExecutor.submit(() ->
+                    runChargingTask(task, activeSlotReserved, queuedSlotReserved));
+        } catch (RejectedExecutionException e) {
+            if (activeSlotReserved) activeChargingSlots.release();
+            if (queuedSlotReserved) queuedChargingSlots.release();
+            throw e;
+        }
+    }
+
+    private void runChargingTask(ChargingSimulationTask task,
+                                 boolean activeSlotReserved, boolean queuedSlotReserved) {
+        boolean activeSlotHeld = activeSlotReserved;
+        boolean queuedSlotHeld = queuedSlotReserved;
+        try {
+            if (queuedSlotHeld) {
+                activeChargingSlots.acquire();
+                activeSlotHeld = true;
+                queuedChargingSlots.release();
+                queuedSlotHeld = false;
             }
-        });
+            task.run();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for charging capacity.", e);
+        } finally {
+            if (activeSlotHeld) activeChargingSlots.release();
+            if (queuedSlotHeld) queuedChargingSlots.release();
+        }
     }
 
     private void shutdownChargingExecutor() {
-        chargingExecutor.shutdown();
+        chargingExecutor.close();
     }
 
     private void printMenu() {

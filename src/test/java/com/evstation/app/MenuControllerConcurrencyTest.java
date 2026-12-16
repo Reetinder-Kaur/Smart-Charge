@@ -1,60 +1,47 @@
 package com.evstation.app;
 
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public class MenuControllerConcurrencyTest {
     public static int run() {
-        ThreadPoolExecutor executor = MenuController.createChargingExecutor(1, 1);
-        CountDownLatch firstTaskStarted = new CountDownLatch(1);
-        CountDownLatch releaseFirstTask = new CountDownLatch(1);
-        Future<?> firstTask = null;
-        Future<?> queuedTask = null;
+        ExecutorService executor = MenuController.createChargingExecutor();
 
         try {
-            firstTask = executor.submit(() -> {
-                firstTaskStarted.countDown();
-                try {
-                    releaseFirstTask.await();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("Test task was interrupted.", e);
-                }
-            });
-            check(firstTaskStarted.await(2, TimeUnit.SECONDS),
-                    "The first task should start on the worker");
-
-            queuedTask = executor.submit(() -> { });
-            boolean rejected = false;
+            Future<Boolean> virtualThreadCheck = executor.submit(
+                    () -> Thread.currentThread().isVirtual());
             try {
-                executor.submit(() -> { });
-            } catch (RejectedExecutionException expected) {
-                rejected = true;
+                check(virtualThreadCheck.get(2, TimeUnit.SECONDS),
+                        "Charging executor should run work on a virtual thread");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Virtual-thread test was interrupted.", e);
+            } catch (ExecutionException | TimeoutException e) {
+                throw new AssertionError("Virtual-thread task did not complete successfully.", e);
             }
-            check(rejected, "The executor should reject work when workers and queue are full");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError("Executor test was interrupted.", e);
         } finally {
-            releaseFirstTask.countDown();
             executor.shutdown();
         }
 
-        await(firstTask);
-        await(queuedTask);
-        return 2;
-    }
-
-    private static void await(Future<?> task) {
-        if (task == null) return;
+        Semaphore activeSlots = new Semaphore(1);
+        Semaphore queuedSlots = new Semaphore(1);
+        check(MenuController.reserveChargingSlot(activeSlots, queuedSlots),
+                "First task should reserve an active slot");
+        check(!MenuController.reserveChargingSlot(activeSlots, queuedSlots),
+                "Next task should reserve a pending slot when active capacity is full");
+        boolean rejected = false;
         try {
-            task.get(2, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            throw new AssertionError("Accepted executor task should complete.", e);
+            MenuController.reserveChargingSlot(activeSlots, queuedSlots);
+        } catch (RejectedExecutionException expected) {
+            rejected = true;
         }
+        check(rejected, "Submissions should be rejected when active and pending slots are full");
+        return 4;
     }
 
     private static void check(boolean condition, String message) {
