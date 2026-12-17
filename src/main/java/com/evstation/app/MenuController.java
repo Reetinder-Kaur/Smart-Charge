@@ -10,6 +10,7 @@ import com.evstation.dao.TransactionDAO;
 import com.evstation.dao.VehicleDAO;
 import com.evstation.dao.WaitingQueueDAO;
 import com.evstation.filehandling.StationFileWriter;
+import com.evstation.generics.RecordManager;
 import com.evstation.layout.StationGridManager;
 import com.evstation.model.Bill;
 import com.evstation.repository.ReservationRepository;
@@ -24,18 +25,9 @@ import com.evstation.strategy.priority.UnifiedPriorityStrategy;
 import com.evstation.validation.InputValidator;
 import com.evstation.validation.ReceiptFormatter;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 
 public class MenuController {
     private final Scanner scanner;
@@ -44,9 +36,7 @@ public class MenuController {
     private final ReservationOperationsController reservationOperations;
     private final StationReportController reportController;
     private final VehicleArrivalDemo arrivalDemo;
-    private final ExecutorService chargingExecutor;
-    private final Semaphore activeChargingSlots;
-    private final Semaphore queuedChargingSlots;
+    private final Map<String, Thread> activeThreadsByBay;
 
     public MenuController() {
         scanner = new Scanner(System.in);
@@ -65,15 +55,8 @@ public class MenuController {
         ReceiptFormatter receiptFormatter = new ReceiptFormatter();
 
         Map<String, ChargingSimulationTask> activeTasksByBay = new HashMap<>();
-        Map<String, Future<?>> activeFuturesByBay = new HashMap<>();
-        int availableProcessors = Runtime.getRuntime().availableProcessors();
-        int defaultActiveTasks = Math.min(8, Math.max(2, availableProcessors));
-        int activeTaskLimit = readPositiveInteger("VOLTGRID_CHARGING_THREADS", defaultActiveTasks);
-        int queueCapacity = readPositiveInteger("VOLTGRID_CHARGING_QUEUE_CAPACITY", 32);
-        chargingExecutor = createChargingExecutor();
-        activeChargingSlots = new Semaphore(activeTaskLimit, true);
-        queuedChargingSlots = new Semaphore(queueCapacity, true);
-        List<Bill> billingLedger = new ArrayList<>();
+        activeThreadsByBay = new HashMap<>();
+        RecordManager<Bill> billingLedger = new RecordManager<>();
         VehicleDAO vehicleDAO = new VehicleDAO();
         ChargingBayDAO bayDAO = new ChargingBayDAO();
         ReservationDAO reservationDAO = new ReservationDAO();
@@ -88,7 +71,7 @@ public class MenuController {
         chargingOperations = new ChargingOperationsController(scanner, gridManager, vehicleRegistry,
                 sessionHistory, allocationService, billingService, receiptFormatter, bayDAO,
                 transactionDAO, fileWriter, powerLoadManager, activeTasksByBay,
-                activeFuturesByBay, this::submitChargingTask, billingLedger);
+                activeThreadsByBay, billingLedger);
         reservationOperations = new ReservationOperationsController(scanner, vehicleRegistry,
                 reservationRepository, reservationService, reservationDAO, bayDAO, fileWriter);
         reportController = new StationReportController(
@@ -126,74 +109,22 @@ public class MenuController {
                 }
             }
         } finally {
-            shutdownChargingExecutor();
+            waitForChargingThreads();
         }
     }
 
-    static ExecutorService createChargingExecutor() {
-        return Executors.newVirtualThreadPerTaskExecutor();
-    }
-
-    static boolean reserveChargingSlot(Semaphore activeSlots, Semaphore queuedSlots) {
-        try {
-            if (activeSlots.tryAcquire(0, TimeUnit.NANOSECONDS)) return true;
-            if (queuedSlots.tryAcquire(0, TimeUnit.NANOSECONDS)) return false;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RejectedExecutionException("Interrupted while checking charging capacity.", e);
-        }
-        throw new RejectedExecutionException("Charging capacity and pending queue are full.");
-    }
-
-    private static int readPositiveInteger(String name, int defaultValue) {
-        String configuredValue = System.getenv(name);
-        if (configuredValue == null || configuredValue.isBlank()) return defaultValue;
-
-        try {
-            int value = Integer.parseInt(configuredValue.trim());
-            if (value > 0) return value;
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(name + " must be a positive integer.", e);
-        }
-        throw new IllegalArgumentException(name + " must be a positive integer.");
-    }
-
-    private Future<?> submitChargingTask(ChargingSimulationTask task) {
-        boolean activeSlotReserved = reserveChargingSlot(activeChargingSlots, queuedChargingSlots);
-        boolean queuedSlotReserved = !activeSlotReserved;
-        try {
-            return chargingExecutor.submit(() ->
-                    runChargingTask(task, activeSlotReserved, queuedSlotReserved));
-        } catch (RejectedExecutionException e) {
-            if (activeSlotReserved) activeChargingSlots.release();
-            if (queuedSlotReserved) queuedChargingSlots.release();
-            throw e;
-        }
-    }
-
-    private void runChargingTask(ChargingSimulationTask task,
-                                 boolean activeSlotReserved, boolean queuedSlotReserved) {
-        boolean activeSlotHeld = activeSlotReserved;
-        boolean queuedSlotHeld = queuedSlotReserved;
-        try {
-            if (queuedSlotHeld) {
-                activeChargingSlots.acquire();
-                activeSlotHeld = true;
-                queuedChargingSlots.release();
-                queuedSlotHeld = false;
+    private void waitForChargingThreads() {
+        boolean interrupted = false;
+        for (Thread thread : activeThreadsByBay.values()) {
+            while (thread.isAlive()) {
+                try {
+                    thread.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
             }
-            task.run();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while waiting for charging capacity.", e);
-        } finally {
-            if (activeSlotHeld) activeChargingSlots.release();
-            if (queuedSlotHeld) queuedChargingSlots.release();
         }
-    }
-
-    private void shutdownChargingExecutor() {
-        chargingExecutor.close();
+        if (interrupted) Thread.currentThread().interrupt();
     }
 
     private void printMenu() {

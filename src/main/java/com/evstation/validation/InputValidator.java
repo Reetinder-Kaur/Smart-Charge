@@ -2,9 +2,6 @@ package com.evstation.validation;
 
 import com.evstation.exception.InvalidBatteryLevelException;
 
-import java.util.Locale;
-import java.util.regex.Pattern;
-
 /**
  * Validates vehicle identification, license plates, and parses numbers safely.
  */
@@ -13,17 +10,14 @@ public final class InputValidator {
     private InputValidator() {
     }
 
-    private static final Pattern VIN_PATTERN = Pattern.compile("^[A-HJ-NPR-Z0-9]{17}$");
-    private static final Pattern PLATE_PATTERN = Pattern.compile("^[A-Z0-9 -]{4,10}$");
-
     public static boolean isValidVin(String vin) {
         if (vin == null) return false;
-        return VIN_PATTERN.matcher(vin.trim().toUpperCase(Locale.ROOT)).matches();
+        return vin.trim().toUpperCase().matches("^[A-HJ-NPR-Z0-9]{17}$");
     }
 
     public static boolean isValidPlate(String plate) {
         if (plate == null) return false;
-        return PLATE_PATTERN.matcher(plate.trim().toUpperCase(Locale.ROOT)).matches();
+        return plate.trim().toUpperCase().matches("^[A-Z0-9 -]{4,10}$");
     }
 
     public static boolean isValidBatteryCapacity(double capacityKwh) {

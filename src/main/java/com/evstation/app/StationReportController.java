@@ -3,23 +3,25 @@ package com.evstation.app;
 import com.evstation.analytics.StationAnalytics;
 import com.evstation.comparator.BillAmountComparator;
 import com.evstation.filehandling.StationFileWriter;
+import com.evstation.generics.RecordManager;
 import com.evstation.dao.TransactionDAO;
 import com.evstation.database.DatabaseManager;
 import com.evstation.model.Bill;
 import com.evstation.model.Vehicle;
 import com.evstation.repository.VehicleRegistry;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
 public class StationReportController {
-    private final List<Bill> billingLedger;
+    private final RecordManager<Bill> billingLedger;
     private final StationAnalytics analytics;
     private final StationFileWriter fileWriter;
     private final VehicleRegistry vehicleRegistry;
     private final TransactionDAO transactionDAO;
 
-    public StationReportController(List<Bill> billingLedger, StationAnalytics analytics,
+    public StationReportController(RecordManager<Bill> billingLedger, StationAnalytics analytics,
                                    StationFileWriter fileWriter, VehicleRegistry vehicleRegistry,
                                    TransactionDAO transactionDAO) {
         this.billingLedger = billingLedger;
@@ -48,12 +50,12 @@ public class StationReportController {
                 return;
             }
         }
-        if (billingLedger.isEmpty()) {
+        if (billingLedger.size() == 0) {
             System.out.println("No completed bills yet.");
             return;
         }
 
-        List<Bill> sorted = new ArrayList<>(billingLedger);
+        List<Bill> sorted = new ArrayList<>(billingLedger.getRecords());
         sorted.sort(new BillAmountComparator());
 
         double totalRevenue = 0.0;
@@ -76,8 +78,12 @@ public class StationReportController {
 
     public void exportReports() {
         List<Vehicle> vehicles = new ArrayList<>(vehicleRegistry.getAllVehicles());
-        String csvPath = fileWriter.writeVehicleCsv(vehicles);
-        System.out.println("Vehicle CSV saved to: " + csvPath);
+        try {
+            String csvPath = fileWriter.writeVehicleCsv(vehicles);
+            System.out.println("Vehicle CSV saved to: " + csvPath);
+        } catch (IOException e) {
+            System.err.println("CSV file error: " + e.getMessage());
+        }
 
         List<Vehicle> lowBattery = analytics.lowBattery(vehicles, 30.0);
         System.out.println("\nLow battery vehicles (<30%):");

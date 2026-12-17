@@ -8,6 +8,7 @@ import com.evstation.dao.ChargingSessionDAO;
 import com.evstation.enums.BayStatus;
 import com.evstation.enums.MembershipTier;
 import com.evstation.enums.PaymentMode;
+import com.evstation.generics.RecordManager;
 import com.evstation.layout.StationGridManager;
 import com.evstation.model.*;
 import com.evstation.repository.SessionHistory;
@@ -18,14 +19,11 @@ import com.evstation.filehandling.StationFileWriter;
 import com.evstation.validation.InputValidator;
 import com.evstation.validation.ReceiptFormatter;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Scanner;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.function.Function;
 
 public class ChargingOperationsController {
     private final Scanner scanner;
@@ -40,9 +38,8 @@ public class ChargingOperationsController {
     private final StationFileWriter fileWriter;
     private final PowerLoadManager powerLoadManager;
     private final Map<String, ChargingSimulationTask> activeTasksByBay;
-    private final Map<String, Future<?>> activeFuturesByBay;
-    private final Function<ChargingSimulationTask, Future<?>> chargingTaskSubmitter;
-    private final List<Bill> billingLedger;
+    private final Map<String, Thread> activeThreadsByBay;
+    private final RecordManager<Bill> billingLedger;
 
     public ChargingOperationsController(Scanner scanner, StationGridManager gridManager,
                                         VehicleRegistry vehicleRegistry, SessionHistory sessionHistory,
@@ -51,9 +48,8 @@ public class ChargingOperationsController {
                                         TransactionDAO transactionDAO, StationFileWriter fileWriter,
                                         PowerLoadManager powerLoadManager,
                                         Map<String, ChargingSimulationTask> activeTasksByBay,
-                                        Map<String, Future<?>> activeFuturesByBay,
-                                        Function<ChargingSimulationTask, Future<?>> chargingTaskSubmitter,
-                                        List<Bill> billingLedger) {
+                                        Map<String, Thread> activeThreadsByBay,
+                                        RecordManager<Bill> billingLedger) {
         this.scanner = scanner;
         this.gridManager = gridManager;
         this.vehicleRegistry = vehicleRegistry;
@@ -66,8 +62,7 @@ public class ChargingOperationsController {
         this.fileWriter = fileWriter;
         this.powerLoadManager = powerLoadManager;
         this.activeTasksByBay = activeTasksByBay;
-        this.activeFuturesByBay = activeFuturesByBay;
-        this.chargingTaskSubmitter = chargingTaskSubmitter;
+        this.activeThreadsByBay = activeThreadsByBay;
         this.billingLedger = billingLedger;
     }
 
@@ -126,20 +121,13 @@ public class ChargingOperationsController {
         }
 
         ChargingSimulationTask task = new ChargingSimulationTask(session, target, powerLoadManager);
-        Future<?> chargeFuture;
-        try {
-            chargeFuture = chargingTaskSubmitter.apply(task);
-        } catch (RejectedExecutionException e) {
-            if (!sessionDAO.delete(session.getSessionId())) {
-                System.err.println("WARNING: Rejected charging session could not be removed from the database.");
-            }
-            System.err.println("Charging request rejected: active and pending task capacity are full.");
-            return;
-        }
+        Thread chargeThread = Thread.ofVirtual()
+                .name("charging-" + targetBay.getBayId())
+                .start(task);
 
         sessionHistory.recordNewSession(session);
         activeTasksByBay.put(targetBay.getBayId(), task);
-        activeFuturesByBay.put(targetBay.getBayId(), chargeFuture);
+        activeThreadsByBay.put(targetBay.getBayId(), chargeThread);
 
         System.out.printf(">>> [SUCCESS] %s at %s was submitted for background charging.\n",
                 vehicle.getLicensePlate(), targetBay.getBayId());
@@ -166,8 +154,8 @@ public class ChargingOperationsController {
         System.out.print("Enter Bay ID to settle and checkout: ");
         String bayId = scanner.nextLine().trim().toUpperCase();
         ChargingSimulationTask task = activeTasksByBay.get(bayId);
-        Future<?> future = activeFuturesByBay.get(bayId);
-        if (task == null || future == null) {
+        Thread chargingThread = activeThreadsByBay.get(bayId);
+        if (task == null || chargingThread == null) {
             System.out.println("No active charging session found on bay: " + bayId);
             return;
         }
@@ -185,13 +173,10 @@ public class ChargingOperationsController {
         }
 
         try {
-            future.get();
+            chargingThread.join();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             System.err.println("Wait interrupted; checkout was cancelled.");
-            return;
-        } catch (ExecutionException e) {
-            System.err.println("Charging task failed: " + e.getCause());
             return;
         }
         if (!task.isFinished()) {
@@ -211,12 +196,20 @@ public class ChargingOperationsController {
         }
         sessionHistory.completeSession(session);
         billingLedger.add(bill);
-        String invoicePath = fileWriter.writeInvoice(bill);
-        fileWriter.appendTelemetry(session);
+        String invoicePath = null;
+        try {
+            invoicePath = fileWriter.writeInvoice(bill);
+        } catch (IOException e) {
+            System.err.println("Invoice file error: " + e.getMessage());
+        }
         fileWriter.appendActivity("Settled " + session.getVehicle().getLicensePlate()
                 + " for $" + String.format("%.2f", bill.getTotalPayable()));
         System.out.println("\n" + receiptFormatter.formatReceipt(bill));
-        System.out.println("Invoice saved to: " + invoicePath);
+        if (invoicePath != null) {
+            System.out.println("Invoice saved to: " + invoicePath);
+        } else {
+            System.out.println("Invoice was not saved.");
+        }
 
         allocationService.releaseBay(session.getBay());
         bayDAO.upsert(session.getBay().getBayId(), session.getBay().getRow(),
@@ -224,7 +217,7 @@ public class ChargingOperationsController {
                 session.getBay().getChargerUnit().getMaxPowerKw(),
                 session.getBay().getStatus().name());
         activeTasksByBay.remove(bayId);
-        activeFuturesByBay.remove(bayId);
+        activeThreadsByBay.remove(bayId);
         System.out.printf("Bay %s has been settled and is now set back to AVAILABLE!\n", bayId);
     }
 }

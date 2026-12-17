@@ -8,6 +8,9 @@ import com.evstation.model.Vehicle;
 import com.evstation.dao.ChargingSessionDAO;
 import com.evstation.dao.TelemetryDAO;
 import com.evstation.dao.ChargingBayDAO;
+import com.evstation.filehandling.StationFileWriter;
+import java.io.IOException;
+import java.time.LocalDateTime;
 
 /**
  * Concurrent task simulating real-time EV charging on an independent background thread.
@@ -15,7 +18,6 @@ import com.evstation.dao.ChargingBayDAO;
  */
 
 public class ChargingSimulationTask implements Runnable {
-
     private final ChargingSession session;
     private final double targetSoc;
     private volatile boolean started;
@@ -25,6 +27,7 @@ public class ChargingSimulationTask implements Runnable {
     private final ChargingSessionDAO sessionDAO = new ChargingSessionDAO();
     private final TelemetryDAO telemetryDAO = new TelemetryDAO();
     private final ChargingBayDAO bayDAO = new ChargingBayDAO();
+    private final StationFileWriter fileWriter = new StationFileWriter();
 
     public ChargingSimulationTask(ChargingSession session, double targetSoc) {
         this(session, targetSoc, null);
@@ -46,6 +49,7 @@ public class ChargingSimulationTask implements Runnable {
         Vehicle vehicle = session.getVehicle();
         ChargingBay bay = session.getBay();
         boolean powerAllocated = false;
+        boolean interrupted = false;
         try {
             if (powerManager != null) {
                 powerAllocated = powerManager.allocate(bay.getBayId(), allocatedPowerKw);
@@ -53,6 +57,9 @@ public class ChargingSimulationTask implements Runnable {
                     System.out.println("Charging cancelled for " + vehicle.getLicensePlate()
                             + " because power was interrupted.");
                     bay.setStatus(BayStatus.OCCUPIED);
+                    if (!sessionDAO.fail(session.getSessionId())) {
+                        System.err.println("WARNING: Failed to mark the interrupted session as failed.");
+                    }
                     return;
                 }
             }
@@ -62,34 +69,46 @@ public class ChargingSimulationTask implements Runnable {
                     bay.getChargerUnit().getMaxPowerKw(), bay.getStatus().name(), vehicle.getVin())) {
                 bay.setStatus(BayStatus.OCCUPIED);
                 System.err.println("Charging stopped: the charging bay could not be saved to the database.");
-                sessionDAO.fail(session.getSessionId());
-                bayDAO.upsert(bay.getBayId(), bay.getRow(), bay.getCol(), bay.getConnectorType().name(),
-                        bay.getChargerUnit().getMaxPowerKw(), bay.getStatus().name(), vehicle.getVin());
+                if (!sessionDAO.fail(session.getSessionId())) {
+                    System.err.println("WARNING: Failed to mark the interrupted session as failed.");
+                }
+                if (!bayDAO.upsert(bay.getBayId(), bay.getRow(), bay.getCol(), bay.getConnectorType().name(),
+                        bay.getChargerUnit().getMaxPowerKw(), bay.getStatus().name(), vehicle.getVin())) {
+                    System.err.println("WARNING: The charging bay status could not be restored in the database.");
+                }
                 return;
             }
 
             double currentSoc = vehicle.getCurrentSocPercent();
             double capacity = vehicle.getBatteryCapacityKwh();
+            String sessionLogPath = fileWriter.startSessionLog(session);
 
             System.out.printf("\n>>> [STARTED IN BACKGROUND] %s is now charging at %s (Target: %.1f%%)\n",
                     vehicle.getLicensePlate(), bay.getBayId(), targetSoc);
-            telemetryDAO.log(session.getSessionId(), "Charging started at " + bay.getBayId());
+            System.out.println("Session log file: " + sessionLogPath);
 
             while (currentSoc < targetSoc) {
                 Thread.sleep(StationConfig.CHARGE_STEP_DELAY_MS);
                 currentSoc = Math.min(targetSoc, currentSoc + 5.0);
                 vehicle.setCurrentSocPercent(currentSoc);
-                if (!telemetryDAO.recordProgress(vehicle.getVin(), bay.getBayId(), currentSoc))
-                    System.err.println("WARNING: Charging progress was not saved to the database.");
+                fileWriter.appendSessionTelemetry(session, currentSoc, LocalDateTime.now());
             }
 
             double energyDelivered = ((currentSoc - session.getInitialSoc()) / 100.0) * capacity;
             session.complete(currentSoc, energyDelivered);
             bay.setStatus(BayStatus.OCCUPIED); // Reverts from CHARGING to OCCUPIED when complete
             this.finished = true;
-            if (!sessionDAO.complete(session))
-                System.err.println("WARNING: Completed charging session was not updated in the database.");
-            telemetryDAO.log(session.getSessionId(), "Charging completed at " + bay.getBayId());
+            fileWriter.completeSessionLog(session);
+            TelemetryDAO.SessionFileData fileData = fileWriter.readSessionLog(session);
+            if (telemetryDAO.saveCompletedSession(session, fileData)) {
+                System.out.println("Session log and telemetry batch saved from: " + sessionLogPath);
+            } else {
+                System.err.println("WARNING: Charging completed, but its file data remains unsaved in: "
+                        + sessionLogPath);
+                if (!sessionDAO.fail(session.getSessionId())) {
+                    System.err.println("WARNING: Failed to mark the unpersisted session as failed.");
+                }
+            }
             bayDAO.upsert(bay.getBayId(), bay.getRow(), bay.getCol(), bay.getConnectorType().name(),
                     bay.getChargerUnit().getMaxPowerKw(), bay.getStatus().name(), vehicle.getVin());
 
@@ -97,14 +116,53 @@ public class ChargingSimulationTask implements Runnable {
                     vehicle.getLicensePlate(), bay.getBayId(), currentSoc);
 
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            bay.setStatus(BayStatus.OCCUPIED);
             System.out.println("Charging interrupted for " + vehicle.getLicensePlate());
-            telemetryDAO.log(session.getSessionId(), "Charging interrupted at " + bay.getBayId());
-        } finally {
-            if (powerAllocated) {
-                powerManager.release(bay.getBayId(), allocatedPowerKw);
+            if (!sessionDAO.fail(session.getSessionId())) {
+                System.err.println("WARNING: Failed to mark the interrupted session as failed.");
             }
+            bay.setStatus(BayStatus.OCCUPIED);
+            saveBayStatus(bay, vehicle);
+            try {
+                fileWriter.appendSessionFailure(session, "Charging interrupted");
+            } catch (IOException fileError) {
+                System.err.println("WARNING: Could not append the interruption to the session log file: "
+                        + fileError.getMessage());
+            }
+            interrupted = true;
+        } catch (IOException e) {
+            System.err.println("Charging session log file error: " + e.getMessage());
+            bay.setStatus(BayStatus.OCCUPIED);
+            if (session.isActive()) {
+                if (!sessionDAO.fail(session.getSessionId())) {
+                    System.err.println("WARNING: Failed to mark the incomplete session as failed.");
+                }
+                try {
+                    fileWriter.appendSessionFailure(session, "Session log file error: " + e.getMessage());
+                } catch (IOException fileError) {
+                    System.err.println("WARNING: Could not append the file error to the session log: "
+                            + fileError.getMessage());
+                }
+            } else if (!sessionDAO.fail(session.getSessionId())) {
+                System.err.println("WARNING: Failed to mark the session as failed after a log file error.");
+            }
+            saveBayStatus(bay, vehicle);
+        } finally {
+            try {
+                if (powerAllocated) {
+                    powerManager.release(bay.getBayId(), allocatedPowerKw);
+                }
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private void saveBayStatus(ChargingBay bay, Vehicle vehicle) {
+        if (!bayDAO.upsert(bay.getBayId(), bay.getRow(), bay.getCol(), bay.getConnectorType().name(),
+                bay.getChargerUnit().getMaxPowerKw(), bay.getStatus().name(), vehicle.getVin())) {
+            System.err.println("WARNING: The charging bay status could not be saved in the database.");
         }
     }
 

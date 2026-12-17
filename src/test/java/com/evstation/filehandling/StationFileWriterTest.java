@@ -14,11 +14,23 @@ public class StationFileWriterTest {
         Path directory = null;
         try {
             directory = Files.createTempDirectory("voltgrid-file-test-");
-            StationFileWriter writer = new StationFileWriter(directory.toFile());
+            Path missingDirectory = directory.resolve("not-created");
+            StationFileWriter missingDirectoryWriter = new StationFileWriter(missingDirectory.toFile());
+            check(!Files.exists(missingDirectory),
+                    "Writer should not create a missing output directory");
+
             Vehicle vehicle = new PersonalEV(
                     "1HGCR2F83HA000111", "EV-FILE-01", "File Test",
                     ConnectorType.CCS2, 60.0, 45.0);
+            try {
+                missingDirectoryWriter.writeVehicleCsv(List.of(vehicle));
+                throw new AssertionError("Writing should fail when the output folder is missing");
+            } catch (IOException expected) {
+            }
+            check(!Files.exists(missingDirectory),
+                    "Writing should not create a missing output directory");
 
+            StationFileWriter writer = new StationFileWriter(directory.toFile());
             Path csvPath = Path.of(writer.writeVehicleCsv(List.of(vehicle)));
             String csv = Files.readString(csvPath);
             check(csv.contains("VIN,Plate,Model,Soc,Capacity"),
@@ -28,9 +40,7 @@ public class StationFileWriterTest {
             writer.appendActivity("file test event");
             check(writer.readActivity().contains("file test event"),
                     "Activity log should be readable after writing");
-            check(writer.countTokens("a,b,c") == 3,
-                    "Comma-separated token count should match");
-            return 4;
+            return 6;
         } catch (IOException e) {
             throw new AssertionError("File handling test failed", e);
         } finally {

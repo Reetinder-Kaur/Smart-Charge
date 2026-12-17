@@ -1,5 +1,6 @@
 package com.evstation.repository;
 
+import com.evstation.generics.RecordManager;
 import com.evstation.model.ChargingSession;
 import java.util.*;
 
@@ -10,11 +11,11 @@ import java.util.*;
 
 public class SessionHistory {
 
-    private final List<ChargingSession> completedSessions;
+    private final RecordManager<ChargingSession> completedSessions;
     private final Map<String, ChargingSession> activeSessions;
 
     public SessionHistory() {
-        this.completedSessions = new ArrayList<>();
+        this.completedSessions = new RecordManager<>();
         this.activeSessions = new LinkedHashMap<>();
     }
 
@@ -42,7 +43,7 @@ public class SessionHistory {
     }
 
     public synchronized List<ChargingSession> getCompletedSessions() {
-        return Collections.unmodifiableList(new ArrayList<>(completedSessions));
+        return Collections.unmodifiableList(new ArrayList<>(completedSessions.getRecords()));
     }
 
     public synchronized Map<String, ChargingSession> getActiveSessions() {

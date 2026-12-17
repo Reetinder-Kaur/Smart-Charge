@@ -24,16 +24,16 @@ produced unsolicited terminal output and was not needed for the supplied rubric.
 
 ## Run and test in VS Code
 
-1. Install Java 21 and the VS Code Java extensions, then open the `VoltGrid-V2` folder.
+1. Install JDK 25 (LTS) and the VS Code Java extensions, then open the `VoltGrid-V2` folder.
 2. Open `src/main/java/com/evstation/app/EVStationApp.java` and select **Run** above `main`.
 3. To run the checks, select **VoltGrid Basic Tests** from Run and Debug.
 
-The project has no Maven build file. VS Code compiles the Java sources directly.
+The Maven build targets Java 25, as configured in `pom.xml`. Tests are plain Java
+classes and do not require JUnit. The VS Code launch task compiles them with Maven.
 For MySQL persistence, place the MySQL Connector/J JAR in `lib/`; VS Code includes
 JARs under that directory on the classpath. Without the driver, the app uses memory mode.
 
-Tests are plain Java classes and do not require Maven or JUnit. The test runner
-checks bay-grid setup, reservation time slots, and vehicle behavior.
+Run **VoltGrid Basic Tests** from Run and Debug to check the application behavior.
 
 ## MySQL setup
 
@@ -45,7 +45,7 @@ checks bay-grid setup, reservation time slots, and vehicle behavior.
    - `VOLTGRID_DB_PASSWORD=your_password`
 4. Run the Java main file from VS Code. The launch configuration builds the Maven project and uses its dependencies, including MySQL Connector/J from `pom.xml`.
 
-Charging runs on Java 21 virtual threads, with a bounded number of active tasks
+Charging runs on Java virtual threads, with a bounded number of active tasks
 and pending tasks. By default, up to 8 tasks run and 32 more can wait. Configure
 larger deployments with positive integer environment variables
 `VOLTGRID_CHARGING_THREADS` (active-task limit) and
@@ -350,9 +350,9 @@ reservations, and waiting queue entries. Charging threads use
 bay occupancy, telemetry, and charging logs. Checkout saves the itemized bill and
 wallet debit in one transaction, then records the invoice and station activity.
 
-Generated invoices, CSV files, telemetry, and logs are stored outside the project in
-`~/.voltgrid-v2/data` (or `%USERPROFILE%\.voltgrid-v2\data` on Windows). Set
-`VOLTGRID_DATA_DIR` to choose another location.
+Generated invoices, CSV files, telemetry, and logs are written to the application's
+current working directory. The application does not create folders, so run it from
+a directory where it has permission to write files.
 The database script is in `database/voltgrid.sql`.
 
 ## Testing evidence
@@ -413,7 +413,7 @@ No.	Class name	Purpose
 20	TelemetryDAO.java	Telemetry database operations
 21	StationActivityDAO.java	Station activity database operations
 Additional responsibilities
-- File methods: writeInvoice(), appendTelemetry()
+- File handling: invoices, vehicle exports, station activity, and per-session logs
 - Tests: InputValidatorTest, StationFileWriterTest, StationAnalyticsTest
 - Multithreading: ChargingSimulationTask using Runnable, sleep() and interruption handling
 - Collections, generics, file handling and report generation.
